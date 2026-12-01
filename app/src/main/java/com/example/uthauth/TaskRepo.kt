@@ -22,10 +22,27 @@ object TaskRepo {
             .getReference("users").child(uid).child("tasks")
     }
 
-    fun add(context: Context, task: Task) {
-        val taskRef = ref() ?: return
+
+    fun add(
+        context: Context,
+        task: Task,
+        onSuccess: () -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        val taskRef = ref()
+
+        if (taskRef == null) {
+            onError("Bạn chưa đăng nhập")
+            return
+        }
+
         val newRef = taskRef.push()
-        val taskId = newRef.key ?: return
+        val taskId = newRef.key
+
+        if (taskId == null) {
+            onError("Không thể tạo ID công việc")
+            return
+        }
 
         val newTask = task.copy(id = taskId)
 
@@ -39,8 +56,7 @@ object TaskRepo {
                     }
                 )
 
-                if (!newTask.done) {
-                    TaskAlarmScheduler.schedule(
+                if (!newTask.done && newTask.reminderEnabled) {                    TaskAlarmScheduler.schedule(
                         context = context.applicationContext,
                         taskId = taskId,
                         title = newTask.title,
@@ -49,10 +65,23 @@ object TaskRepo {
                     )
                 }
 
-                Log.d("TaskRepo", "Đã tạo công việc: ${newTask.title}")
+                Log.d(
+                    "TaskRepo",
+                    "Đã tạo công việc: ${newTask.title}"
+                )
+
+                onSuccess()
             }
             .addOnFailureListener { e ->
-                Log.e("TaskRepo", "Không thể tạo công việc", e)
+                Log.e(
+                    "TaskRepo",
+                    "Không thể tạo công việc",
+                    e
+                )
+
+                onError(
+                    e.message ?: "Không thể lưu công việc"
+                )
             }
     }
 
@@ -74,8 +103,8 @@ object TaskRepo {
             ?.addOnSuccessListener {
                 if (newDone) {
                     TaskAlarmScheduler.cancel(context, task.id)
-                } else {
-                    TaskAlarmScheduler.schedule(
+                } else if (task.reminderEnabled) {
+                        TaskAlarmScheduler.schedule(
                         context = context,
                         taskId = task.id,
                         title = task.title,
@@ -145,8 +174,7 @@ object TaskRepo {
             .addOnSuccessListener {
                 TaskAlarmScheduler.cancel(context, task.id)
 
-                if (!task.done) {
-                    TaskAlarmScheduler.schedule(
+                if (!task.done && task.reminderEnabled) {                  TaskAlarmScheduler.schedule(
                         context = context,
                         taskId = task.id,
                         title = newTitle,

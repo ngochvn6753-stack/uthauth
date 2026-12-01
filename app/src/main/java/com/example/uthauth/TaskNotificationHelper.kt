@@ -15,6 +15,7 @@ object TaskNotificationHelper {
         context: Context,
         taskTitle: String
     ) {
+        if (!NotificationSettings.isEnabled(context)) return
         val manager = context.getSystemService(
             Context.NOTIFICATION_SERVICE
         ) as NotificationManager

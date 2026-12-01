@@ -60,43 +60,155 @@ import java.util.Calendar
 import android.app.DatePickerDialog
 import androidx.compose.foundation.horizontalScroll
 import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 import android.Manifest
 import android.os.Build
 import androidx.activity.result.contract.ActivityResultContracts
-
+import android.content.pm.PackageManager
+import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.ui.window.Dialog
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
+
     private val notificationPermissionLauncher =
         registerForActivityResult(
             ActivityResultContracts.RequestPermission()
         ) { granted ->
-
+            Toast.makeText(
+                this,
+                if (granted) "Đã bật thông báo 🔔"
+                else "Bạn chưa cấp quyền thông báo",
+                Toast.LENGTH_SHORT
+            ).show()
         }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(
-                Manifest.permission.POST_NOTIFICATIONS
-            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
-        ) {
-            notificationPermissionLauncher.launch(
-                Manifest.permission.POST_NOTIFICATIONS
-            )
-        }
-
-
         setContent {
             UthauthTheme {
-                Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-                    Box(Modifier.padding(innerPadding)) { AppNav() }
+                val prefs = remember {
+                    getSharedPreferences("app_settings", MODE_PRIVATE)
+                }
+
+                var showPermissionDialog by remember {
+                    mutableStateOf(
+                        Build.VERSION.SDK_INT >= 33 &&
+                                !prefs.getBoolean("notification_asked", false) &&
+                                checkSelfPermission(
+                                    Manifest.permission.POST_NOTIFICATIONS
+                                ) != PackageManager.PERMISSION_GRANTED
+                    )
+                }
+                Scaffold(
+                    modifier = Modifier.fillMaxSize()
+                ) { innerPadding ->
+                    Box(Modifier.padding(innerPadding)) {
+                        AppNav()
+                    }
+                }
+
+                if (showPermissionDialog) {
+                    NotificationPermissionDialog(
+                        onAllow = {
+                            prefs.edit()
+                                .putBoolean("notification_asked", true)
+                                .apply()
+
+                            showPermissionDialog = false
+
+                            if (Build.VERSION.SDK_INT >= 33) {
+                                notificationPermissionLauncher.launch(
+                                    Manifest.permission.POST_NOTIFICATIONS
+                                )
+                            }
+                        },
+                        onSkip = {
+                            prefs.edit()
+                                .putBoolean("notification_asked", true)
+                                .apply()
+
+                            showPermissionDialog = false
+                        }
+                    )
                 }
             }
         }
     }
 }
+
+
+@Composable
+fun NotificationPermissionDialog(
+    onAllow: () -> Unit,
+    onSkip: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onSkip,
+        shape = RoundedCornerShape(24.dp),
+        containerColor = Color.White,
+
+        icon = {
+            Text(
+                text = "🔔",
+                fontSize = 52.sp
+            )
+        },
+
+        title = {
+            Text(
+                text = "Bật thông báo",
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
+            )
+        },
+
+        text = {
+            Text(
+                text = "Cho phép UTH SmartTasks gửi thông báo để nhắc nhở công việc đúng giờ nhé!",
+                fontSize = 14.sp,
+                textAlign = TextAlign.Center,
+                color = Color.Gray
+            )
+        },
+
+        confirmButton = {
+            Button(
+                onClick = onAllow,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF3355FF)
+                )
+            ) {
+                Text("Cho phép")
+            }
+        },
+
+        dismissButton = {
+            OutlinedButton(
+                onClick = onSkip,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Text("Để sau")
+            }
+        }
+    )
+}
+
 
 @Composable
 fun AppNav() {
@@ -379,7 +491,10 @@ data class Task(
     val date: String = "",
     val done: Boolean = false,
     val id: String = "",
-    val completedAt: Long = 0L
+    val completedAt: Long = 0L,
+    val note: String = "",
+    val reminderEnabled: Boolean = true,
+    val priority: String = "Vừa"
 )
 @Composable
 fun HomeTab(
@@ -561,7 +676,7 @@ fun HomeScreen(
     var tab by remember { mutableIntStateOf(0) }
     var showAdd by remember { mutableStateOf(false) }
     val context = LocalContext.current
-
+    val taskVm: TaskViewModel = viewModel()
     DisposableEffect(Unit) {
         val stop = TaskRepo.listen { list ->
             tasks.clear()
@@ -581,7 +696,7 @@ fun HomeScreen(
             )            1 -> ListTab(
                 tasks = tasks,
                 onTaskClick = onTaskClick)
-            2 -> NotifTab(tasks)
+            2 -> NotifTab()
             3 -> SettingsTab(onProfile)
         }
         HomeBottomBar(
@@ -592,18 +707,27 @@ fun HomeScreen(
         )
     }
 
+
     if (showAdd) {
         AddTaskDialog(
-            onDismiss = { showAdd = false },
-            onAdd = { task ->
-                TaskRepo.add(
-                    context = context,
-                    task = task
-                )
+            vm = taskVm,
+            onDismiss = {
                 showAdd = false
+                taskVm.resetForm()
+            },
+            onSaved = {
+                showAdd = false
+                taskVm.resetForm()
+
+                Toast.makeText(
+                    context,
+                    "Đã thêm công việc!",
+                    Toast.LENGTH_SHORT
+                ).show()
             }
         )
     }
+
 }
 
 @Composable
@@ -782,313 +906,931 @@ fun ListTab(
 }
 
 
+
+
+
+
+
 @Composable
-fun NotifTab(tasks: List<Task>) {
-    val pending = tasks.filter { !it.done }
-    val calendar = Calendar.getInstance()
-    val nowMinutes = calendar.get(Calendar.HOUR_OF_DAY) * 60 +
-            calendar.get(Calendar.MINUTE)
+fun NotifTab(
+    vm: NotificationViewModel = viewModel()
+) {
+    val blue = Color(0xFF3455FF)
+    val background = Color(0xFFF7F7FC)
+
+    var selectedFilter by remember {
+        mutableIntStateOf(0)
+    }
+
+    var now by remember {
+        mutableStateOf(System.currentTimeMillis())
+    }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = System.currentTimeMillis()
+            delay(1000L)
+        }
+    }
+
+    val formatter = remember {
+        SimpleDateFormat(
+            "dd/MM/yyyy HH:mm",
+            Locale.getDefault()
+        ).apply {
+            isLenient = false
+        }
+    }
+
+    fun getDueTime(task: Task): Long? {
+        return try {
+            formatter.parse(
+                "${task.date} ${task.time}"
+            )?.time
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    val upcomingTasks = vm.tasks.filter { task ->
+        val due = getDueTime(task)
+
+        !task.done &&
+                task.reminderEnabled &&
+                due != null &&
+                due <= now + 86_400_000L
+    }.sortedByDescending {
+        getDueTime(it) ?: 0L
+    }
+
+    val filteredTasks = upcomingTasks.filter { task ->
+        val overdue = (getDueTime(task) ?: 0L) < now
+
+        when (selectedFilter) {
+            1 -> overdue
+            2 -> !overdue
+            else -> true
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .background(background)
             .padding(
-                start = 24.dp,
-                end = 24.dp,
-                top = 24.dp,
-                bottom = 110.dp
+                start = 20.dp,
+                end = 20.dp,
+                top = 30.dp,
+                bottom = 100.dp
             )
     ) {
+        // Thương hiệu và tiêu đề
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier.weight(1f)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "UTH",
+                        color = blue,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+
+                    Spacer(Modifier.width(5.dp))
+
+                    Text(
+                        "SmartTasks",
+                        fontSize = 14.sp,
+                        color = Color(0xFF626778),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                Spacer(Modifier.height(18.dp))
+
+                Text(
+                    "Thông báo",
+                    fontSize = 30.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color(0xFF171923)
+                )
+
+                Spacer(Modifier.height(6.dp))
+
+                Text(
+                    "Cập nhật nhắc việc và trạng thái công việc",
+                    fontSize = 12.sp,
+                    color = Color(0xFF777C8C),
+                    lineHeight = 18.sp
+                )
+            }
+
+            NotificationBellArt(
+                modifier = Modifier.size(88.dp),
+                bellColor = Color(0xFFFFC857)
+            )
+        }
+
+        Spacer(Modifier.height(24.dp))
+
+        // Bộ lọc thông báo
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf(
+                "Tất cả",
+                "Quá hạn",
+                "Sắp tới"
+            ).forEachIndexed { index, label ->
+
+                val selected = selectedFilter == index
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(
+                            if (selected) blue
+                            else Color.White
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = if (selected) blue
+                            else Color(0xFFE1E3ED),
+                            shape = RoundedCornerShape(24.dp)
+                        )
+                        .clickable {
+                            selectedFilter = index
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        label,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (selected) Color.White
+                        else Color(0xFF555B70)
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(20.dp))
+
+        if (filteredTasks.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                NotificationEmptyView()
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                filteredTasks.forEach { task ->
+
+                    val overdue =
+                        (getDueTime(task) ?: 0L) < now
+
+                    NotificationTaskCard(
+                        task = task,
+                        overdue = overdue
+                    )
+                }
+
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+    }
+}
+
+
+@Composable
+fun NotificationTaskCard(
+    task: Task,
+    overdue: Boolean
+) {
+    val accent = if (overdue)
+        Color(0xFFE64B55)
+    else
+        Color(0xFF3455FF)
+
+    val softColor = if (overdue)
+        Color(0xFFFFE5E9)
+    else
+        Color(0xFFE5EAFF)
+
+    val shape = RoundedCornerShape(18.dp)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Color.White)
+            .border(
+                1.dp,
+                accent.copy(alpha = 0.18f),
+                shape
+            )
+            .heightIn(min = 94.dp)
+    ) {
+        // Đường màu bên trái
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .fillMaxHeight()
+                    .background(accent)
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    horizontal = 14.dp,
+                    vertical = 14.dp
+                ),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(52.dp)
+                    .background(
+                        softColor,
+                        RoundedCornerShape(15.dp)
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (overdue)
+                        Icons.Default.Warning
+                    else
+                        Icons.Default.Notifications,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(27.dp)
+                )
+            }
+
+            Spacer(Modifier.width(13.dp))
+
+            Column(
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = task.title,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF171923)
+                )
+
+                Spacer(Modifier.height(5.dp))
+
+                Box(
+                    modifier = Modifier
+                        .background(
+                            softColor,
+                            RoundedCornerShape(20.dp)
+                        )
+                        .padding(
+                            horizontal = 10.dp,
+                            vertical = 3.dp
+                        )
+                ) {
+                    Text(
+                        text = if (overdue)
+                            "Đã quá hạn"
+                        else
+                            "Sắp đến hạn",
+                        color = accent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                Spacer(Modifier.height(7.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DateRange,
+                        contentDescription = null,
+                        tint = Color(0xFF85899B),
+                        modifier = Modifier.size(14.dp)
+                    )
+
+                    Spacer(Modifier.width(5.dp))
+
+                    Text(
+                        "${task.date} · ${task.time}",
+                        fontSize = 11.sp,
+                        color = Color(0xFF777C8C)
+                    )
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+fun NotificationBellArt(
+    modifier: Modifier = Modifier,
+    bellColor: Color = Color(0xFF3455FF)
+) {
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize(0.88f)
+                .background(
+                    Color(0xFFE5EAFF),
+                    RoundedCornerShape(
+                        topStart = 45.dp,
+                        topEnd = 65.dp,
+                        bottomStart = 65.dp,
+                        bottomEnd = 35.dp
+                    )
+                )
+        )
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(8.dp)
+                .size(12.dp)
+                .background(
+                    Color(0xFFD2DCFF),
+                    CircleShape
+                )
+        )
+
+        Icon(
+            imageVector = Icons.Default.Notifications,
+            contentDescription = null,
+            tint = bellColor,
+            modifier = Modifier.fillMaxSize(0.62f)
+        )
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(10.dp)
+                .size(9.dp)
+                .background(
+                    Color(0xFF8198FF),
+                    CircleShape
+                )
+        )
+    }
+}
+
+
+
+@Composable
+fun NotificationEmptyView() {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        NotificationBellArt(
+            modifier = Modifier.size(190.dp),
+            bellColor = Color(0xFF5479FF)
+        )
+
+        Spacer(Modifier.height(26.dp))
+
         Text(
-            text = "Thông báo",
+            text = "Chưa có thông báo nào",
+            fontSize = 21.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFF171923),
+            textAlign = TextAlign.Center
+        )
+
+        Spacer(Modifier.height(12.dp))
+
+        Text(
+            text = "Khi có việc sắp đến hạn, quá hạn hoặc lời nhắc, bạn sẽ thấy chúng ở đây.",
+            fontSize = 14.sp,
+            color = Color(0xFF777C8C),
+            textAlign = TextAlign.Center,
+            lineHeight = 22.sp
+        )
+    }
+}
+
+
+
+
+@Composable
+fun SettingsTab(onProfile: () -> Unit) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    var remindersEnabled by remember {
+        mutableStateOf(NotificationSettings.isEnabled(context))
+    }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                remindersEnabled =
+                    NotificationSettings.isEnabled(context)
+            }
+        }
+
+        lifecycleOwner.lifecycle.addObserver(observer)
+
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(24.dp)
+    ) {
+        Text(
+            "Cài đặt",
             fontSize = 22.sp,
             fontWeight = FontWeight.Bold
         )
 
         Spacer(Modifier.height(16.dp))
 
-        if (pending.isEmpty()) {
-            Text(
-                text = "Không có công việc cần nhắc",
-                color = Color.Gray
-            )
-        }
-
-        pending.forEach { task ->
-
-            val formatter = SimpleDateFormat(
-                "dd/MM/yyyy HH:mm",
-                Locale.getDefault()
-            ).apply {
-                isLenient = false
-            }
-
-            val taskDateTime = try {
-                if (task.date.isNotBlank()) {
-                    formatter.parse("${task.date} ${task.time}")
-                } else {
-                    null
-                }
-            } catch (e: Exception) {
-                null
-            }
-
-            val isOverdue = taskDateTime != null &&
-                    taskDateTime.before(Date())
-
-
-
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 5.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = Color.White
-                ),
-                border = BorderStroke(
-                    1.dp,
-                    Color(0xFFE0E0E0)
-                )
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (isOverdue) "⏰" else "🔔",
-                        fontSize = 22.sp
-                    )
-
-                    Spacer(Modifier.width(12.dp))
-
-                    Column {
-
-                        Text(
-                            text = when {
-                                taskDateTime == null ->
-                                    "Chưa tới hạn: ${task.title}"
-                                isOverdue ->
-                                    "Quá hạn: ${task.title}"
-                                else ->
-                                    "Sắp tới: ${task.title}"
-                            },
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-
-                        Spacer(Modifier.height(4.dp))
-
-                        Text(
-                            text = "${task.date.ifBlank { "Chưa có ngày" }} · ${task.time} · ${task.tag}",                            fontSize = 12.sp,
-                            color = Color.Gray
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun SettingsTab(onProfile: () -> Unit) {
-    var remind by remember { mutableStateOf(true) }
-
-    Column(Modifier.fillMaxSize().padding(24.dp)) {
-        Text("Cài đặt", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(16.dp))
-
+        // Thông tin cá nhân
         Card(
-            colors = CardDefaults.cardColors(containerColor = Color.White),
+            colors = CardDefaults.cardColors(
+                containerColor = Color.White
+            ),
             border = BorderStroke(1.dp, Color(0xFFE0E0E0)),
             shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth().clickable { onProfile() }
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onProfile() }
         ) {
-            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Thông tin cá nhân", Modifier.weight(1f))
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Color.LightGray)
+            Row(
+                Modifier.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Thông tin cá nhân",
+                    Modifier.weight(1f)
+                )
+
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = Color.LightGray
+                )
             }
         }
+
         Spacer(Modifier.height(8.dp))
 
         Card(
-            colors = CardDefaults.cardColors(containerColor = Color.White),
+            colors = CardDefaults.cardColors(
+                containerColor = Color.White
+            ),
             border = BorderStroke(1.dp, Color(0xFFE0E0E0)),
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Nhắc việc hằng ngày", Modifier.weight(1f))
-                Switch(checked = remind, onCheckedChange = { remind = it })
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "🔔 Nhắc nhở công việc",
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    Spacer(Modifier.height(4.dp))
+
+                    Text(
+                        "Nhận thông báo khi đến giờ làm việc",
+                        fontSize = 12.sp,
+                        color = Color.Gray
+                    )
+                }
+
+                Switch(
+                    checked = remindersEnabled,
+                    onCheckedChange = { enabled ->
+                        if (enabled) {
+                            NotificationSettings.setEnabled(
+                                context, true
+                            )
+
+                            if (!NotificationManagerCompat
+                                    .from(context)
+                                    .areNotificationsEnabled()
+                            ) {
+                                NotificationSettings
+                                    .openSystemSettings(context)
+                            }
+                        } else {
+                            NotificationSettings.setEnabled(
+                                context, false
+                            )
+                        }
+
+                        remindersEnabled =
+                            NotificationSettings.isEnabled(context)
+                    }
+                )
             }
         }
+
         Spacer(Modifier.height(8.dp))
-        Button(onClick = { throw RuntimeException("Test Crashlytics") }) {
+
+        Button(
+            onClick = {
+                throw RuntimeException("Test Crashlytics")
+            }
+        ) {
             Text("Test crash")
         }
     }
 }
 
 
+
+
+
 @Composable
 fun AddTaskDialog(
+    vm: TaskViewModel,
     onDismiss: () -> Unit,
-    onAdd: (Task) -> Unit
+    onSaved: () -> Unit
 ) {
-    var title by remember { mutableStateOf("") }
-    var time by remember { mutableStateOf("08:00") }
     val context = LocalContext.current
+    val blue = Color(0xFF3355FF)
 
-    var date by remember {
-        mutableStateOf(
-            java.text.SimpleDateFormat(
-                "dd/MM/yyyy",
-                java.util.Locale.getDefault()
-            ).format(java.util.Date())
-        )
+    var showTimePicker by remember {
+        mutableStateOf(false)
     }
-    var tag by remember { mutableStateOf("Học tập") }
-    var showTimePicker by remember { mutableStateOf(false) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Thêm việc mới") },
-        text = {
-            Column {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("Tên việc") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+    val categories = listOf(
+        "Học tập", "Cuộc sống", "Làm việc",
+        "Sức khỏe", "Giải trí", "Khác"
+    )
 
-                Spacer(Modifier.height(12.dp))
+    Dialog(
+        onDismissRequest = {
+            if (!vm.isSaving) onDismiss()
+        }
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 680.dp),
+            shape = RoundedCornerShape(22.dp),
+            color = Color.White
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement =
+                        Arrangement.SpaceBetween
+                ) {
+                    TextButton(
+                        onClick = onDismiss,
+                        enabled = !vm.isSaving
+                    ) {
+                        Text("Hủy", color = blue)
+                    }
 
-                OutlinedTextField(
-                    value = time,
-                    onValueChange = {},
-                    readOnly = true,
-                    label = { Text("Thời gian") },
+                    Text(
+                        "Việc mới",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold
+                    )
 
+                    Spacer(Modifier.width(48.dp))
+                }
 
-                    trailingIcon = {
-                        IconButton(
-                            onClick = { showTimePicker = true }
-                        ) {
-                            Text(
-                                text = "🕒",
-                                fontSize = 22.sp
-                            )
-                        }
-                    },
-
-
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                OutlinedTextField(
-                    value = date,
-                    onValueChange = {},
-                    readOnly = true,
-                    label = { Text("Ngày thực hiện") },
-                    trailingIcon = {
-                        IconButton(
-                            onClick = {
-                                val calendar = Calendar.getInstance()
-
-                                DatePickerDialog(
-                                    context,
-                                    { _, year, month, day ->
-                                        date = "%02d/%02d/%04d".format(
-                                            day, month + 1, year
-                                        )
-                                    },
-                                    calendar.get(Calendar.YEAR),
-                                    calendar.get(Calendar.MONTH),
-                                    calendar.get(Calendar.DAY_OF_MONTH)
-                                ).show()
-                            }
-                        ) {
-                            Text("📅", fontSize = 22.sp)
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(Modifier.height(12.dp))
-
-
+                Spacer(Modifier.height(8.dp))
 
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement =
+                        Arrangement.spacedBy(14.dp)
                 ) {
-                    listOf(
-                        "Học tập",
-                        "Cuộc sống",
-                        "Làm việc",
-                        "Sức khỏe",
-                        "Giải trí",
-                        "Khác"
-                    ).chunked(3).forEach { rowItems ->
+                    OutlinedTextField(
+                        value = vm.title,
+                        onValueChange = vm::updateTitle,
+                        placeholder = {
+                            Text("Tên công việc")
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
+                    OutlinedTextField(
+                        value = vm.note,
+                        onValueChange = vm::updateNote,
+                        placeholder = {
+                            Text("Ghi chú (không bắt buộc)")
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Text(
+                        "Nhóm công việc",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp
+                    )
+
+                    categories.chunked(3).forEach { row ->
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement =
+                                Arrangement.spacedBy(8.dp)
                         ) {
-                            rowItems.forEach { category ->
-                                Chip(
-                                    label = category,
-                                    selected = tag == category,
-                                    onClick = {
-                                        tag = category
-                                    }
-                                )
+                            row.forEach { category ->
+                                val selected = vm.tag == category
+
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(42.dp)
+                                        .border(
+                                            1.dp,
+                                            if (selected) blue
+                                            else Color(0xFFE0E0E0),
+                                            RoundedCornerShape(10.dp)
+                                        )
+                                        .background(
+                                            if (selected)
+                                                Color(0xFFE8EDFF)
+                                            else Color.White,
+                                            RoundedCornerShape(10.dp)
+                                        )
+                                        .clickable {
+                                            vm.updateTag(category)
+                                        },
+                                    contentAlignment =
+                                        Alignment.Center
+                                ) {
+                                    Text(
+                                        category,
+                                        fontSize = 11.sp,
+                                        color = if (selected)
+                                            blue else Color.DarkGray,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
                             }
                         }
                     }
-                }
-            }
-        },
 
-                confirmButton = {
-            TextButton(
-                enabled = title.isNotBlank(),
-                onClick = {
-                    onAdd(
-                        Task(
-                            title = title.trim(),
-                            tag = tag,
-                            time = time,
-                            date = date,
-                            done = false
+                    Text(
+                        "Thời gian thực hiện",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp
+                    )
+
+                    // Ngày và giờ chung một hàng
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(
+                                1.dp,
+                                Color(0xFFE0E0E0),
+                                RoundedCornerShape(12.dp)
+                            )
+                            .height(52.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Đồng hồ bên trái
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clickable { showTimePicker = true }
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Text(text = "🕒", fontSize = 18.sp)
+
+                            if (vm.timeSelected) {
+                                Spacer(Modifier.width(6.dp))
+                                Text(vm.time, fontSize = 13.sp)
+                            }
+                        }
+
+                        VerticalDivider(
+                            modifier = Modifier.height(28.dp),
+                            color = Color(0xFFE0E0E0)
                         )
+
+                        // Lịch bên phải
+                        Row(
+                            modifier = Modifier
+                                .weight(1.3f)
+                                .fillMaxHeight()
+                                .clickable {
+                                    val calendar = Calendar.getInstance()
+
+                                    DatePickerDialog(
+                                        context,
+                                        { _, year, month, day ->
+                                            vm.updateDate(
+                                                "%02d/%02d/%04d".format(
+                                                    day, month + 1, year
+                                                )
+                                            )
+                                        },
+                                        calendar.get(Calendar.YEAR),
+                                        calendar.get(Calendar.MONTH),
+                                        calendar.get(Calendar.DAY_OF_MONTH)
+                                    ).show()
+                                }
+                                .padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = "📅",
+                                fontSize = 16.sp
+                            )
+
+                            Spacer(Modifier.width(6.dp))
+
+                            Text(
+                                vm.date,
+                                fontSize = 12.sp,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+
+                    // Nhắc việc
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment =
+                            Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "🔔 Nhắc tôi",
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                "Thông báo khi đến giờ",
+                                fontSize = 12.sp,
+                                color = Color.Gray
+                            )
+                        }
+
+                        Switch(
+                            checked = vm.reminderEnabled,
+                            onCheckedChange =
+                                vm::updateReminder
+                        )
+                    }
+
+                    Text(
+                        "Mức ưu tiên",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement =
+                            Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf("Thấp", "Vừa", "Cao")
+                            .forEach { priority ->
+                                val selected =
+                                    vm.priority == priority
+
+                                OutlinedButton(
+                                    onClick = {
+                                        vm.updatePriority(priority)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding =
+                                        PaddingValues(
+                                            horizontal = 4.dp
+                                        ),
+                                    colors =
+                                        ButtonDefaults.outlinedButtonColors(
+                                            containerColor =
+                                                if (selected)
+                                                    Color(0xFFE8EDFF)
+                                                else Color.White,
+                                            contentColor =
+                                                if (selected)
+                                                    blue
+                                                else Color.DarkGray
+                                        ),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (selected) blue
+                                        else Color(0xFFE0E0E0)
+                                    )
+                                ) {
+                                    Text(
+                                        priority,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                    }
+
+                    vm.errorMessage?.let { message ->
+                        Text(
+                            message,
+                            color = Color.Red,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                // Nút lưu cố định bên dưới
+                Button(
+                    onClick = {
+                        vm.addTask(context, onSaved)
+                    },
+                    enabled =
+                        vm.title.isNotBlank() && !vm.isSaving,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = blue
+                    )
+                ) {
+                    Text(
+                        if (vm.isSaving)
+                            "Đang lưu..."
+                        else "Lưu công việc"
                     )
                 }
-            ) {
-                Text("Thêm")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Hủy")
             }
         }
-    )
+    }
 
     if (showTimePicker) {
         TimeWheelPicker(
-            initialTime = time,
+            initialTime = vm.time,
             onDismiss = {
                 showTimePicker = false
             },
-            onConfirm = { selectedTime ->
-                time = selectedTime
+            onConfirm = {
+                vm.updateTime(it)
+                vm.markTimeSelected()
                 showTimePicker = false
             }
         )
     }
 }
+
 
 @Composable
 fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
@@ -1343,7 +2085,7 @@ fun StatCard(modifier: Modifier, value: String, label: String){
 
 @Composable
 fun TimeWheelPicker(
-    initialTime: String = "08:00",
+    initialTime: String = " ",
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit
 ) {
